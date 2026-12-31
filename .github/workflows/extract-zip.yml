@@ -1,0 +1,59 @@
+name: Extract uploaded ZIP
+
+on:
+  push:
+    paths:
+      - "**.zip"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Extract ZIP files safely
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+
+          root = Path.cwd().resolve()
+          archives = sorted(root.glob("*.zip"))
+          if not archives:
+              raise SystemExit("No ZIP archive found in the repository root.")
+
+          for archive in archives:
+              print(f"Extracting {archive.name}")
+              with ZipFile(archive) as zf:
+                  for item in zf.infolist():
+                      if item.is_dir():
+                          continue
+                      relative = PurePosixPath(item.filename)
+                      if relative.is_absolute() or ".." in relative.parts:
+                          raise ValueError(f"Unsafe ZIP path: {item.filename}")
+                      destination = (root / Path(*relative.parts)).resolve()
+                      if root not in destination.parents:
+                          raise ValueError(f"ZIP path escapes repository: {item.filename}")
+                      destination.parent.mkdir(parents=True, exist_ok=True)
+                      with zf.open(item) as source, destination.open("wb") as target:
+                          target.write(source.read())
+                      print(f"  -> {relative}")
+          PY
+
+      - name: Commit extracted files
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "Extract project files from uploaded ZIP"
+          commit_user_name: github-actions[bot]
+          commit_user_email: 41898282+github-actions[bot]@users.noreply.github.com
